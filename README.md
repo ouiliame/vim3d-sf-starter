@@ -122,9 +122,9 @@ pnpm shots
 pnpm explore:site
 ```
 
-The panel lists 18 places, from the surf at Ocean Beach to the Bay Bridge at dusk, each at its own hour of a late-July day. A click on a place covers the view until the place has loaded, so it opens finished. Fly with W, A, S and D, with Q and E for down and up and Shift for speed; drag to look round and scroll to move in. The slider sets the hour, and H hides the panel.
+The panel lists 18 places, from the surf at Ocean Beach to the Bay Bridge at dusk, each at its own hour of a late-July day. A click on a place covers the view until the place has loaded, so it opens finished. The first visit to a part of the city waits on DataSF and can take 25 seconds; a place near one already seen opens in about 2. Fly with W, A, S and D, with Q and E for down and up and Shift for speed; drag to look round and scroll to move in. The slider sets the hour, and H hides the panel.
 
-The city streams in round the camera from the same sources as city drive: DataSF's building footprints and streets, its parks, Urban Tree Canopy, street trees and water bodies, and Terrarium terrain. Past the streamed tiles a ring of buildings and trees reaches about 5.6 km, and further from higher up, so the view from a hill or from the air goes to the horizon. The buildings are read and built in a web worker, so streaming does not stall the frames. The static site still streams from DataSF at run time.
+The city streams in round the camera from the same sources as city drive: DataSF's building footprints and streets, its parks, Urban Tree Canopy, street trees and water bodies, and Terrarium terrain. Past the streamed tiles the far city's buildings reach about 5.6 km, and further from higher up, so the view from a hill or from the air goes to the horizon; its trees reach about 2.8 km. The buildings are read and built in a web worker, so streaming does not stall the frames. The static site still streams from DataSF at run time.
 
 Everything is drawn with the game's materials and passes:
 
@@ -138,7 +138,7 @@ Everything is drawn with the game's materials and passes:
 
 The Palace of Fine Arts, the two windmills of Golden Gate Park, Alcatraz and the western crossing of the Bay Bridge come from the game's model kit.
 
-These shaders need the browser. A `.vim3d` file cannot carry GLSL, so the native renderer and the Blender bridge draw `sf-explore` as the plain scene it is; the golden-hour scenes above are the part that works in every renderer. The explorer plugs into Vim3D as a different renderer for the player (`src/explore/stage.mjs`). City drive gained hooks that let a host reshape the terrain, supply the ground material, read DataSF through its own reader, ask for more layers with each tile, hold each tile's build until a frame is free, take its textures from another folder, and hear tiles come and go.
+These shaders need the browser. A `.vim3d` file cannot carry GLSL, so the native renderer and the Blender bridge draw `sf-explore` as the plain scene it is; the golden-hour scenes above are the part that works in every renderer. The explorer plugs into Vim3D as a different renderer for the player (`src/explore/stage.mjs`). City drive gained hooks that let a host reshape the terrain, supply the ground material, adjust the other materials, read DataSF through its own reader, ask for more layers with each tile, load more tiles at once, hold each tile's build until a frame is free, take its textures from another folder, and hear tiles come and go.
 
 Still missing: the parks have no footpaths, and nothing moves on the water.
 

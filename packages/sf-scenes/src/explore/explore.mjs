@@ -379,8 +379,10 @@ async function start() {
     if (mine !== visiting) return;
     jump(place.id);
     hurry = true;
+    // A first visit to a part of the city waits on dozens of requests to DataSF and can take 25 seconds. The limit is for a
+    // request that never comes back, so that the curtain still lifts.
     const started = performance.now();
-    while (!nearReady() && performance.now() - started < 15_000) {
+    while (!nearReady() && performance.now() - started < 40_000) {
       await frame();
       if (mine !== visiting) return;
     }

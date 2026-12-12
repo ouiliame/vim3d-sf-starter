@@ -15,6 +15,8 @@
     "test": "pnpm -r test",
     "scene": "pnpm --filter @sf-starter/scenes scene",
     "view": "pnpm --filter @sf-starter/scenes run view",
-    "render": "pnpm --filter @sf-starter/scenes render"
+    "render": "pnpm --filter @sf-starter/scenes render",
+    "shots": "pnpm --filter @sf-starter/scenes shots",
+    "explore:site": "pnpm --filter @sf-starter/scenes explore:site"
   }
 }
