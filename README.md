@@ -118,29 +118,29 @@ pnpm scene sf-explore
 pnpm run view dist/sf-explore.vim3d --explore
 # Every place in the panel as a 1600 by 900 PNG in dist/explore-shots:
 pnpm shots
+# The explorer as a static site in dist/explore-site, for GitHub Pages or any web server:
+pnpm explore:site
 ```
 
-The panel lists 18 places, from the surf at Ocean Beach to the Bay Bridge at dusk, each at its own hour of a late-July day. A click on a place covers the view until it has loaded, so it opens finished. Fly with W, A, S and D, with Q and E for down and up and Shift for speed; drag to look round and scroll to move in. The slider sets the hour, and H hides the panel.
+The panel lists 18 places, from the surf at Ocean Beach to the Bay Bridge at dusk, each at its own hour of a late-July day. A click on a place covers the view until the place has loaded, so it opens finished. Fly with W, A, S and D, with Q and E for down and up and Shift for speed; drag to look round and scroll to move in. The slider sets the hour, and H hides the panel.
 
-`pnpm explore:site` writes the explorer as a static site in `dist/explore-site/`, which works from any web server or from GitHub Pages, at the root of a site or in a folder of one. The city still streams from DataSF at run time.
-
-The city streams in round the camera from the same sources as city drive: DataSF's building footprints and streets, its Urban Tree Canopy, street trees, parks and water bodies, and Terrarium terrain. Past the streamed tiles a ring of buildings reaches about 5.6 km, and further from higher up, so the view from a hill or from the air goes to the horizon.
+The city streams in round the camera from the same sources as city drive: DataSF's building footprints and streets, its parks, Urban Tree Canopy, street trees and water bodies, and Terrarium terrain. Past the streamed tiles a ring of buildings and trees reaches about 5.6 km, and further from higher up, so the view from a hill or from the air goes to the horizon. The buildings are read and built in a web worker, so streaming does not stall the frames. The static site still streams from DataSF at run time.
 
 Everything is drawn with the game's materials and passes:
 
 - The sky is computed per pixel from sunlight through air and haze, under a broken cloud deck at 2.7 km and cirrus at 9 km, with stars and a moon after dark. It also lights every surface.
 - The sea is not a mesh. For each pixel a pass follows the line of sight to the water, whose swell is bent square to the shore by the sea bed and breaks where the water is as shallow as the wave is tall.
 - Karl the Fog is a layer marched through per pixel. Its reach follows the terrain, so it fills the Golden Gate and the western avenues first, and its front follows the hour.
-- Buildings are blocks whose walls draw their own storeys, windows and shop fronts, and after dark the rooms behind the windows light up.
+- Buildings are blocks whose walls draw their own storeys, windows and shop fronts, and after dark the rooms behind the windows light up. Near the camera, footprints shaped like row houses become the game's Italianate, Queen Anne, Edwardian and stucco houses, turned to face their street.
 - The ground mixes lawn, woodland floor, dry grass, sand, rock and paving by a cover map painted from DataSF, and every street lamp lays a pool of light on it.
 - Trees are Monterey cypress, eucalyptus, broad street trees and palms, planted from the canopy and the street tree inventory.
 - Light shafts, bloom, an exposure meter and a film grade finish the frame.
 
-The Palace of Fine Arts, the two windmills of Golden Gate Park and the western crossing of the Bay Bridge come from the game's model kit.
+The Palace of Fine Arts, the two windmills of Golden Gate Park, Alcatraz and the western crossing of the Bay Bridge come from the game's model kit.
 
-These shaders need the browser. A `.vim3d` file cannot carry GLSL, so the native renderer and the Blender bridge draw `sf-explore` as the plain scene it is; the golden-hour scenes above are the part that works in every renderer. The explorer plugs into Vim3D as a different renderer for the player (`src/explore/stage.mjs`). City drive gained hooks that let a host reshape the terrain, supply the ground material, ask for more DataSF layers with each tile and draw the buildings itself.
+These shaders need the browser. A `.vim3d` file cannot carry GLSL, so the native renderer and the Blender bridge draw `sf-explore` as the plain scene it is; the golden-hour scenes above are the part that works in every renderer. The explorer plugs into Vim3D as a different renderer for the player (`src/explore/stage.mjs`). City drive gained hooks that let a host reshape the terrain, supply the ground material, read DataSF through its own reader, ask for more layers with each tile, hold each tile's build until a frame is free, take its textures from another folder, and hear tiles come and go.
 
-Still missing: the far parks have no trees, the parks have no footpaths, Alcatraz has no buildings, and the Painted Ladies are plain blocks.
+Still missing: the parks have no footpaths, and nothing moves on the water.
 
 ### Game mode: drive the Coastal Convertible
 

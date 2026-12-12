@@ -9,7 +9,7 @@
  * smooth sky would otherwise show in eight bits.
  *
  * The exposure has two parts. The stage gives the one that goes with the hour, and the
- * light meter (`meter.ts`) corrects it for what is actually in view.
+ * light meter (`meter.mjs`) corrects it for what is actually in view.
  */
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';

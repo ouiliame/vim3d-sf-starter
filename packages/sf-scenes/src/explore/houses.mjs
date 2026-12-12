@@ -96,20 +96,6 @@ export class Houses {
     [this.avenues] = projection.scene(projection.eastNorth([AVENUES, 37.77]));
   }
 
-  /**
-   * Picks a tile's row houses out of its building list (`buildingData`), and returns the rest. `streets` are the tile's
-   * street polylines; `heightAt` its ground. The houses' blocks are kept in `blocks` for when the tile is far.
-   */
-  sort(key, bounds, list, streets, heightAt) {
-    const toStreet = streetFinder(streets), homes = [], others = [];
-    for (const b of list) {
-      const house = asHouse(b.ring, b.h, toStreet);
-      if (house) homes.push({ ...b, house }); else others.push(b);
-    }
-    this.tiles.set(key, { bounds, homes, heightAt, meshes: null, blocks: null });
-    return { homes, others };
-  }
-
   /** Takes a tile's row houses as the city worker sorted them out (`city-worker.mjs`). */
   adopt(key, bounds, homes, heightAt) {
     this.tiles.set(key, { bounds, homes, heightAt, meshes: null, blocks: null });

@@ -71,7 +71,8 @@ async function start() {
   // Relative, so that the page works from the viewer and from a copy in a folder of a static site (`site.mjs`).
   const payload = await json('scene.json');
   if ('diagnostics' in payload) value(payload);
-  const builders = new TileBuilders(payload.builders ? (await import(payload.builders)).default : []);
+  // The explorer streams the city itself, so it has no use for the viewer's tile builders, which bring a second three.js.
+  const builders = new TileBuilders([]);
   const elevation = new ElevationSources();
   const scene = value(fromStorageGraph(payload.graph, { contexts: elevation.contexts(builders.contexts()) }));
   await elevation.load(scene, { signal: AbortSignal.timeout(45_000) });
@@ -100,10 +101,10 @@ async function start() {
     if (data.error) waiting?.reject(new Error(data.error)); else waiting?.resolve(data);
   };
   worker.onerror = event => notice(`City worker: ${event.message}`);
-  const ask = (type, message = {}, transfer = []) => new Promise((resolve, reject) => {
+  const ask = (type, fields = {}, transfer = []) => new Promise((resolve, reject) => {
     const id = ++asked;
     answers.set(id, { resolve, reject });
-    worker.postMessage({ id, type, ...message }, transfer);
+    worker.postMessage({ id, type, ...fields }, transfer);
   });
   const seaHeights = Float32Array.from(sea.heights);
   await ask('init', { origin: cityDriveOrigin, sea: { centre: sea.centre, side: sea.side, n: sea.n, heights: seaHeights } }, [seaHeights.buffer]);
@@ -119,7 +120,7 @@ async function start() {
   const facade = createFacadeMaterial(stage.sky, lamps, stage.world);
   const coverage = createTileCoverage(sea);
   const farFacade = createFacadeMaterial(stage.sky, lamps, stage.world, { cull: coverage.uniforms });
-  player.adapter.scene.add(buildMidground({ sea, material: createGroundMaterial({ cover: cover.texture, world: stage.world, textures: groundTextures, horizon: coverage.uniforms }) }));
+  player.adapter.scene.add(buildMidground({ sea, material: createGroundMaterial({ cover: cover.texture, world: stage.world, textures: groundTextures, far: { cull: coverage.uniforms } }) }));
   const trees = new Trees({ sky: stage.sky, time: stage.time, solid: stage.noise.solid, cover, kindAt: woodsKind(), waterAt: sea.waterAt });
   const landmarks = new ExploreLandmarks(projection);
   const houses = new Houses({ sky: stage.sky, lamps, world: stage.world, projection });
@@ -149,10 +150,13 @@ async function start() {
   const loadedTiles = new Set();
   /** How long each part of the work on an arriving tile takes, in milliseconds, for `explore.timings`. */
   const timings = {};
-  const timed = (label, work) => {
-    const started = performance.now(), value = work(), measured = label === 'city drive tile' ? value : performance.now() - started;
+  const record = (label, ms) => {
     const entry = timings[label] ??= { count: 0, total: 0, max: 0 };
-    entry.count++; entry.total += measured; entry.max = Math.max(entry.max, measured);
+    entry.count++; entry.total += ms; entry.max = Math.max(entry.max, ms);
+  };
+  const timed = (label, work) => {
+    const started = performance.now(), value = work();
+    record(label, performance.now() - started);
     return value;
   };
   const dataSf = createDataSfCells(projection);
@@ -186,7 +190,7 @@ async function start() {
     }
     return squares;
   };
-  const far = new FarCity({ material: farFacade, projection, bounds: cityDriveBounds,
+  const far = new FarCity({ material: farFacade, bounds: cityDriveBounds,
     radius: Number(params.get('far') ?? 5600), onError: error => console.warn(error.message), read: dataSf.cell,
     blocks: (col, row, bounds) => ask('far', { col, row, bounds }).then(answer => answer.arrays),
     // A cell's canopy is painted and planted in small steps, which the far city runs a few milliseconds a frame.
@@ -226,7 +230,7 @@ async function start() {
     groundMaterial: ground,
     extraFeatures: [{ id: 'urban-tree-canopy', maxFeatures: 5000 }, { id: 'street-trees', maxFeatures: 5000 }],
     onTileAdded(result, data, cell) {
-      timed('city drive tile', () => result.buildMs);
+      record('city drive tile', result.buildMs);
       const key = result.key, tileHeight = (x, z) => (result.terrainLoaded ? result.heightAt(x, z) : undefined);
       const canopy = timed('canopy rings', () => data.extra['urban-tree-canopy'].flatMap(feature => sceneRings(feature.geometry)));
       timed('cover paint', () => cover.paintTile({ canopy: data.extra['urban-tree-canopy'], streets: data.streets }));
@@ -267,7 +271,6 @@ async function start() {
       coverage.set(result.key, false);
       tileGround.delete(result.key);
     },
-    skipFootprint: () => true,
     decorateMaterials: materials => litByLamps(materials.road, { lamps, world: stage.world, night, key: 'road', strength: 1.1 }),
   });
 
@@ -311,12 +314,9 @@ async function start() {
     }
     positions.needsUpdate = true;
     mesh.geometry.computeBoundingSphere();
-    // The horizon wears the game's ground too. Its own material knows which squares the streamed tiles cover; asking it
-    // for its uniforms with an empty shader hands them over.
-    const asked = { uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: '#include <clipping_planes_fragment>' };
-    mesh.material.onBeforeCompile(asked);
-    const { localCoverage, localBounds, localGrid } = asked.uniforms;
-    mesh.material = createGroundMaterial({ cover: cover.texture, world: stage.world, textures: groundTextures, horizon: { localCoverage, localBounds, localGrid }, outside: true });
+    // The horizon wears the game's ground too, outside the sea world's square only. Every streamed tile lies inside the
+    // square, so the horizon never has to give way to one.
+    mesh.material = createGroundMaterial({ cover: cover.texture, world: stage.world, textures: groundTextures, far: { outside: true } });
     // Ground this far off only takes shadows; drawing it into the shadow map as well would cost a second pass for nothing.
     mesh.castShadow = false;
     mesh.receiveShadow = true;
@@ -442,7 +442,6 @@ async function start() {
   else { jump(params.get('scene') ?? exploreScenes[0].id); curtain.classList.add('open'); }
   /** For `pnpm shots`: each place in turn, once it has loaded and the light meter has settled, posted to the viewer as a PNG. */
   async function shoot(ids) {
-    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
     for (const id of ids) {
       jump(id);
       const started = performance.now();
@@ -471,8 +470,7 @@ async function start() {
     },
     /** Runs `seconds` of frames now, for a hidden page or a capture. */
     step(seconds) { for (let t = 0; t < seconds; t += 1 / 30) tick(1 / 30); },
-    /** True once the place in view has finished loading. */
-    // Stills wait for every streamed tile and the far city out to 4.5 km; past that the air hides what is missing.
+    /** True once the place in view has loaded for a still: every streamed tile, and the far city out to 4.5 km. */
     get ready() {
       const p = player.getRenderCamera()?.position;
       return Boolean(current && p) && nearReady() && city.status.pending === 0 && far.loadedWithin(p.x, p.z, 4500) && frames - lastJump > 40;

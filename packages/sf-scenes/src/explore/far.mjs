@@ -27,8 +27,8 @@ export class FarCity {
    * `blocks(col, row, bounds)` gives a cell's buildings as typed arrays from the city worker (`city-worker.mjs`), and
    * `read(id, col, row)` a DataSF dataset's features in one cell (`datasf-cells.mjs`).
    */
-  constructor({ material, projection, bounds, blocks, read, radius = 5600, maxConcurrent = 6, onChange, onError, onCanopy, onDrop, canopyRadius = 2800 }) {
-    Object.assign(this, { material, projection, bounds, blocks, read, radius, maxConcurrent, onChange, onError, onCanopy, onDrop, canopyRadius });
+  constructor({ material, bounds, blocks, read, radius = 5600, maxConcurrent = 6, onChange, onError, onCanopy, onDrop, canopyRadius = 2800 }) {
+    Object.assign(this, { material, bounds, blocks, read, radius, maxConcurrent, onChange, onError, onCanopy, onDrop, canopyRadius });
     this.group = new THREE.Group();
     this.group.name = 'explore-far-city';
     this.cells = new Map();

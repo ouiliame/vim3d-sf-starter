@@ -122,3 +122,14 @@ test('blocks built in the worker come back as the same geometry', async () => {
   assert.deepEqual([...geometry.attributes.tile.array.slice(0, 2)], [3, 4], 'each vertex names its building\'s square');
   assert.equal(geometry.index.count, arrays.index.length);
 });
+
+test('every streamed tile lies inside the sea world, which the horizon leaves to the finer ground', async () => {
+  const { cityDriveBounds } = await import('../src/city-drive-config.mjs');
+  const [cx, cz] = toScene(seaWorldBox.centre), half = seaWorldBox.side / 2, tile = 320;
+  const [west, south, east, north] = [
+    Math.floor(cityDriveBounds[0] / tile) * tile, Math.floor(cityDriveBounds[1] / tile) * tile,
+    Math.ceil(cityDriveBounds[2] / tile) * tile, Math.ceil(cityDriveBounds[3] / tile) * tile,
+  ];
+  assert.ok(west >= cx - half && east <= cx + half && south >= cz - half && north <= cz + half,
+    'a tile outside the square would be drawn over by city drive\'s horizon shell');
+});

@@ -1,16 +1,12 @@
 /**
- * The Golden Gate Bridge and the western crossing of the Bay Bridge, at their real size.
- *
- * Each follows the line of its roadway on the map (`scripts/bake/style.ts` records both).
- * The stretch that hangs from cables is straight; the approaches at either end bend, and
- * come down to meet the land wherever the line ends. One routine builds either bridge from
- * that line and a handful of real measurements. The deck is a row of solids with open air
- * beneath, so it can be walked on and flown under.
+ * Fly for Fog's suspension bridge, at real size, which the explorer uses for the western
+ * crossing of the Bay Bridge (`landmarks.mjs` gives its line). The bridge follows the line of
+ * its roadway: the stretch that hangs from the cables is straight, and the approaches at
+ * either end bend and come down to meet the land wherever the line ends. The rest comes
+ * from a handful of real measurements. City drive draws the Golden Gate itself.
  */
 import * as THREE from 'three';
 import { Kit } from './kit.mjs';
-/** 227 m towers, 67 m of clear water under the middle, 27.4 m between the cables, International Orange. */
-export const GOLDEN_GATE = { deck: 68, camber: 7, width: 27.4, thick: 7.6, towerHeight: 227, paint: { color: 0xc0362c, rough: 0.55, metal: 0.25 }, deco: true, double: false };
 /** 158 m towers and two decks, in the grey the Navy would have liked for the other one. */
 export const BAY_BRIDGE = { deck: 70, camber: 7, width: 20.2, thick: 10, towerHeight: 158, paint: { color: 0xb4b9be, rough: 0.5, metal: 0.4 }, deco: false, double: true, curtain: true };
 const ROAD = { color: 0x33343a, rough: 0.9 }, CONCRETE = { color: 0xa9a59b, rough: 0.9 }, LAMP = { color: 0xff3a2a, rough: 0.4, emit: 2.5 };

@@ -10,7 +10,7 @@
  * the city lights it amber from below.
  *
  * The walk is done at half the screen's width and height, which is a quarter of the work.
- * A second small pass takes the grain out of it, and `air.ts` scales the result up, taking
+ * A second small pass takes the grain out of it, and `air.mjs` scales the result up, taking
  * care at edges.
  */
 import * as THREE from 'three';

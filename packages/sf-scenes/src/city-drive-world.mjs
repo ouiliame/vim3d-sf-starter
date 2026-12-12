@@ -131,7 +131,7 @@ function batches(parent, parts, material) {
   }
 }
 
-export function buildDriveTile({ key, bounds }, { terrain, buildings, streets, warnings }, materials, { skipFootprint } = {}) {
+export function buildDriveTile({ key, bounds }, { terrain, buildings, streets, warnings }, materials) {
   const [west, south, east, north] = bounds;
   const grid = terrain?.grid ?? { extent: bounds, columns: 2, rows: 2, heights: [0, 0, 0, 0] };
   const { columns, rows } = grid;
@@ -164,8 +164,6 @@ export function buildDriveTile({ key, bounds }, { terrain, buildings, streets, w
   for (const { geometry, foundation, center, feature } of shells) {
     footprints.add(foundation.rings);
     if (isStreamedLandmarkFootprint(features[feature.index].geometry.coordinates)) continue;
-    // A host may draw some buildings itself, as the explorer does the Palace of Fine Arts.
-    if (skipFootprint?.(features[feature.index], String(features[feature.index].properties[sources[buildingsId].id]))) continue;
     // Extend the foundation to the lowest sampled point; roofs stay level on slopes.
     const bottom = sampler.footprintBase(foundation.rings[0]) ?? heightAt(...center) ?? 0;
     const { material, tileSize } = materials.buildingFor(features[feature.index].properties[sources[buildingsId].id]);
@@ -195,7 +193,7 @@ export function buildDriveTile({ key, bounds }, { terrain, buildings, streets, w
 }
 
 export function createCityDriveWorld(scene, { radius, flat, traffic = 24, streetlights = true, seed = 2026, onChange, onError,
-  shapeTerrain, groundMaterial, extraFeatures, onTileAdded, onTileRemoved, skipFootprint, decorateMaterials, maxConcurrent = 3,
+  shapeTerrain, groundMaterial, extraFeatures, onTileAdded, onTileRemoved, decorateMaterials, maxConcurrent = 3,
   readFeatures, materialsBase, beforeBuild }) {
   let disposed = false;
   let changedRoads = true;
@@ -215,6 +213,7 @@ export function createCityDriveWorld(scene, { radius, flat, traffic = 24, street
   const cells = streamDriveTiles({
     bounds: cityDriveBounds, radius, onError, maxConcurrent,
     async load(cell, signal) {
+      // A host's own reader may be fetching a whole neighbourhood at once for several tiles, so it is given longer.
       const data = await readDriveTile(cell, AbortSignal.any([signal, AbortSignal.timeout(readFeatures ? 70_000 : 20_000)]), flat,
         { shapeTerrain, extraFeatures, ...(readFeatures && { readFeatures }) });
       signal.throwIfAborted();
@@ -224,7 +223,7 @@ export function createCityDriveWorld(scene, { radius, flat, traffic = 24, street
         signal.throwIfAborted();
       }
       const started = performance.now();
-      const result = buildDriveTile(cell, data, materials, { skipFootprint });
+      const result = buildDriveTile(cell, data, materials);
       result.buildMs = performance.now() - started;
       onTileAdded?.(result, data, cell);
       if (lamps) lamps.add(result.tile, driveLampPlacements({

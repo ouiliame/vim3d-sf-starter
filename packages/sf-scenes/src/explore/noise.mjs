@@ -6,7 +6,7 @@
  * `flat` is 256 by 256. Red is billowy cloud noise, green is a soft cellular pattern,
  * blue is the same pattern three times finer, and alpha is fine grain.
  * `solid` is 64 cells cubed. Red is billowy noise and green is cellular, for fog you can
- * fly through. `specks` is sparse points of light, for a city seen at night from far off.
+ * fly through.
  */
 import * as THREE from 'three';
 function hash(i, j, k, seed) {
@@ -82,22 +82,5 @@ export function buildNoise() {
     solid.wrapS = solid.wrapT = solid.wrapR = THREE.RepeatWrapping;
     solid.minFilter = solid.magFilter = THREE.LinearFilter;
     solid.needsUpdate = true;
-    // Sparse points, one texel in eleven or so, each with its own brightness. Averaged down for distance this keeps the
-    // same total light, which a threshold applied in the shader would not: far off it becomes an even glow.
-    const P = 256, c = new Uint8Array(P * P * 4);
-    for (let y = 0; y < P; y++)
-        for (let x = 0; x < P; x++) {
-            const o = (y * P + x) * 4, on = hash(x, y, 9, 77) < 0.09, warm = hash(x, y, 3, 91);
-            c[o] = on ? 120 + 135 * hash(x, y, 1, 83) : 0;
-            c[o + 1] = on ? 255 * warm : 0;
-            c[o + 2] = 0;
-            c[o + 3] = 255;
-        }
-    const specks = new THREE.DataTexture(c, P, P, THREE.RGBAFormat);
-    specks.wrapS = specks.wrapT = THREE.RepeatWrapping;
-    specks.minFilter = THREE.LinearMipmapLinearFilter;
-    specks.magFilter = THREE.LinearFilter;
-    specks.generateMipmaps = true;
-    specks.needsUpdate = true;
-    return { flat, solid, specks };
+    return { flat, solid };
 }

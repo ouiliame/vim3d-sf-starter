@@ -116,6 +116,7 @@ function gameLonLat(x, z) {
 export function buildBayBridge({ projection, land, material }) {
   const kit = new Kit(), toScene = coordinate => projection.scene(projection.eastNorth(coordinate));
   const line = { ...BAY_LINE, path: BAY_LINE.path.map(([x, z]) => toScene(gameLonLat(x, z))) };
+  // The game also gave the bridge's solids to its collision list; the explorer has nothing to collide, so the list is empty.
   const bridge = buildBridge(kit, { add() {} }, land, line, BAY_BRIDGE);
   const mesh = new THREE.Mesh(kit.build(), material);
   mesh.name = 'explore-bay-bridge';

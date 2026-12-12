@@ -10,7 +10,7 @@ import { GROUND_TILE, buildGroundTextures } from './textures.mjs';
 import { WORLD_GLSL } from './world-map.mjs';
 
 const PARS = /* glsl */ `
-#ifdef HORIZON
+#ifdef CULL
 uniform sampler2D localCoverage;
 uniform vec4 localBounds;
 uniform vec4 localGrid;
@@ -43,7 +43,7 @@ float lawn = cover.r * (1.0 - wood) * (1.0 - built) * (1.0 - sandy);
 float dry = lawn * smoothstep(70.0, 120.0, wp.y + (macro - 0.5) * 30.0);
 lawn -= dry;
 float yard = max(0.0, 1.0 - built - wood - sandy - lawn - dry);
-#ifdef HORIZON
+#ifdef FAR_GROUND
 // Past the city, on the hills of Marin and the East Bay, unwatered grass is gold all summer.
 float wild = yard * smoothstep(40.0, 140.0, wp.y + (macro - 0.5) * 50.0);
 dry += wild; yard -= wild;
@@ -87,17 +87,17 @@ diffuseColor.rgb = gAlbedo;
 `;
 
 /**
- * `textures` are the game's ground textures (`buildGroundTextures`), shared by every ground material. Given `horizon`, the
- * uniforms of the streamed city's horizon coverage, the material is for the horizon terrain: it gives way wherever a
- * streamed tile has loaded, and its hills are dry.
+ * `textures` are the game's ground textures (`buildGroundTextures`), shared by every ground material. `far` makes the
+ * material for ground past the streamed tiles, whose hills are dry: with `cull`, the streamed tiles' coverage
+ * (`midground.mjs`), it gives way wherever a tile has loaded; with `outside`, as on city drive's horizon shell, it leaves
+ * the sea world's square to the finer midground.
  */
-export function createGroundMaterial({ cover, world, anisotropy = 8, textures = buildGroundTextures(anisotropy), horizon, outside = false }) {
+export function createGroundMaterial({ cover, world, anisotropy = 8, textures = buildGroundTextures(anisotropy), far }) {
   const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
-  material.name = horizon ? 'explore-horizon-ground' : 'explore-ground';
-  // `outside` is for city drive's horizon shell, which leaves the sea world's square to the finer midground.
-  if (horizon) material.defines = outside ? { HORIZON: '', OUTSIDE: '' } : { HORIZON: '' };
+  material.name = far ? 'explore-far-ground' : 'explore-ground';
+  if (far) material.defines = { FAR_GROUND: '', ...(far.cull && { CULL: '' }), ...(far.outside && { OUTSIDE: '' }) };
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, { tCover: { value: cover }, tAlbedo: { value: textures.albedo }, tDetail: { value: textures.detail }, uWorld: world }, horizon ?? {});
+    Object.assign(shader.uniforms, { tCover: { value: cover }, tAlbedo: { value: textures.albedo }, tDetail: { value: textures.detail }, uWorld: world }, far?.cull ?? {});
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPos;\nvarying vec3 vWorldNormal;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWorldNormal = normal;');
@@ -109,11 +109,11 @@ export function createGroundMaterial({ cover, world, anisotropy = 8, textures = 
         vec2 squareUv = worldUv(vWorldPos.xz);
         if (all(greaterThan(squareUv, vec2(0.0))) && all(lessThan(squareUv, vec2(1.0)))) discard;
         #endif
-        #ifdef HORIZON
-        // The horizon gives way to the streamed tiles wherever they have loaded.
+        #ifdef CULL
+        // Ground past the tiles gives way to the streamed tiles wherever they have loaded.
         if (all(greaterThanEqual(vWorldPos.xz, localBounds.xy)) && all(lessThan(vWorldPos.xz, localBounds.zw))) {
-          vec2 horizonCell = floor(vWorldPos.xz / 320.0) - localGrid.xy;
-          if (texture2D(localCoverage, (horizonCell + 0.5) / localGrid.zw).r > 0.5) discard;
+          vec2 tileCell = floor(vWorldPos.xz / 320.0) - localGrid.xy;
+          if (texture2D(localCoverage, (tileCell + 0.5) / localGrid.zw).r > 0.5) discard;
         }
         #endif`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
@@ -128,6 +128,6 @@ export function createGroundMaterial({ cover, world, anisotropy = 8, textures = 
         }
         #endif`);
   };
-  material.customProgramCacheKey = () => horizon ? (outside ? 'explore-outer-ground1' : 'explore-horizon-ground1') : 'explore-ground1';
+  material.customProgramCacheKey = () => `explore-ground2${far?.cull ? '-cull' : ''}${far?.outside ? '-outside' : ''}${far ? '-far' : ''}`;
   return material;
 }

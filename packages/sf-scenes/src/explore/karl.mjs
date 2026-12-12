@@ -11,7 +11,7 @@
  * the city, how hard it is for air from the ocean to get there, keeping to low ground.
  * The fog covers everything easier to reach than the `front`, and the front comes in
  * with the evening and goes out with the midday sun. The pass that draws the fog
- * (`render/fog.ts`) and the sums done here on the processor read the same map and the
+ * (`fog.mjs`) and the sums done here on the processor read the same map and the
  * same numbers.
  */
 import * as THREE from 'three';

@@ -8,7 +8,7 @@
  * first reduced to 32 by 20 values, each the mean of the logarithm of the brightness over
  * its part of the screen: the mean of logarithms is what stops one bright sun from
  * outweighing a whole dark street. Those are then averaged, the middle of the screen
- * counting for more than the corners, into a single pixel that `grade.ts` reads.
+ * counting for more than the corners, into a single pixel that `grade.mjs` reads.
  */
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';

@@ -5,15 +5,15 @@
  *    corners and alleys are darkened a little.
  *  - Water. There is no water mesh. For each pixel the line of sight is followed until it
  *    goes under the sea's surface or reaches whatever the scene has there. The surface is
- *    the swell that `world/surf.ts` works out from the sea bed, with the wind waves of
- *    `ocean.ts` on top, so on the ocean side it has real height: a crest hides the trough
+ *    the swell that `surf.mjs` works out from the sea bed, with the wind waves of
+ *    `ocean.mjs` on top, so on the ocean side it has real height: a crest hides the trough
  *    behind it and stands against the sky. The bay and the lakes are flat and rippled.
  *    What is under the surface is seen through it, bent, dimmed and tinted. What is over
  *    it is mirrored. A wave about to break leans forward past upright and throws spray,
  *    where it has broken there is foam, and where it has run up a beach the sand is left
  *    wet enough to mirror the sky.
  *  - Air. Distance fades into the colour of the sky behind it.
- *  - Fog. Karl, drawn by `fog.ts` at half size, is laid over the result.
+ *  - Fog. Karl, drawn by `fog.mjs` at half size, is laid over the result.
  */
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
