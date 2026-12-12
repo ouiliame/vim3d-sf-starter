@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vim3D San Francisco | Explore</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #f5ecd8; background: #0c1016; font: 13px system-ui, sans-serif; overflow: hidden; }
+  #world { display: block; width: 100vw; height: 100dvh; outline: none; }
+  aside { position: fixed; inset: 14px auto auto 14px; width: min(300px, calc(100vw - 28px)); max-height: calc(100dvh - 28px);
+    overflow: auto; background: #12171ee0; border: 1px solid #4b535d; padding: 10px 12px; backdrop-filter: blur(8px); }
+  aside.hidden { display: none; }
+  h1 { margin: 0 0 6px; font: bold 15px ui-monospace, monospace; color: #f6cd77; }
+  p { margin: 4px 0; color: #c9d1d9; }
+  #scenes { display: grid; gap: 3px; margin: 8px 0; }
+  #scenes button { text-align: left; font: 12px ui-monospace, monospace; color: #f5ecd8; background: #1c232d;
+    border: 1px solid #39424d; border-radius: 4px; padding: 4px 7px; cursor: pointer; }
+  #scenes button:hover, #scenes button[aria-current="true"] { border-color: #f6cd77; color: #f6cd77; }
+  #clock { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  #time { flex: 1; accent-color: #f6cd77; }
+  #hour { font: bold 14px ui-monospace, monospace; color: #f6cd77; min-width: 46px; }
+  #status { font: 11px ui-monospace, monospace; color: #8b96a3; }
+  /* Covers the view while a place loads, so it is only ever seen finished. */
+  #curtain { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; background: #0b0f14;
+    opacity: 1; transition: opacity 0.45s ease; pointer-events: none; }
+  #curtain.open { opacity: 0; }
+  #curtain h2 { margin: 0; font: 600 26px system-ui, sans-serif; letter-spacing: 0.01em; color: #f5ecd8; }
+  #curtain p { margin: 8px 0 0; font: 13px ui-monospace, monospace; color: #9aa6b2; }
+  #message { position: fixed; inset: auto 14px 14px auto; max-width: 420px; padding: 8px 10px; background: #2a1515e8;
+    border: 1px solid #8a4b4b; font: 12px ui-monospace, monospace; white-space: pre-wrap; }
+</style>
+<canvas id="world" tabindex="0"></canvas>
+<div id="curtain"><h2 id="curtain-title">San Francisco</h2><p id="curtain-note">Loading the city</p></div>
+<aside id="panel">
+  <h1>San Francisco</h1>
+  <p>Fly with W, A, S and D, with Q and E for down and up and Shift for speed. Drag to look round and scroll to move in. H hides this panel.</p>
+  <div id="scenes"></div>
+  <div id="clock"><input id="time" type="range" min="0" max="24" step="0.05" aria-label="Time of day"><output id="hour"></output></div>
+  <p id="status">Loading the sea and the fog…</p>
+</aside>
+<div id="message" hidden></div>
+<script type="module" src="explore.js"></script>
+</html>
