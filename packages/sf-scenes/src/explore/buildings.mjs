@@ -196,10 +196,26 @@ diffuseColor.rgb = mix(face, top, roof);
 // A street lamp lights the wall beside it.
 if (uNight > 0.002) glow += diffuseColor.rgb * lampLight(vFacadePos, normalize(vFacadeFacing)) * (1.0 - shiny * 0.8) * 0.8;
 `;
-export function createFacadeMaterial(sky, lamps, world) {
+/**
+ * `cull`, for the far city, is the coverage of the streamed tiles (`midground.mjs`): a building whose `tile` attribute names
+ * a square whose tile has loaded is folded away in the vertex shader, because the tile draws it itself. That lets the far
+ * city be one mesh to a 960 m cell instead of one to every 320 m square.
+ */
+export function createFacadeMaterial(sky, lamps, world, { cull } = {}) {
     const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+    if (cull) material.defines = { FAR_CULL: '' };
     material.onBeforeCompile = (shader) => {
-        Object.assign(shader.uniforms, lamps.uniforms, { uWorld: world, uNight: sky.uniforms.uLamps, uSunDir: sky.uniforms.uSunDir, uHorizon: sky.uniforms.uHorizon, tNoise: sky.uniforms.tNoise });
+        Object.assign(shader.uniforms, lamps.uniforms, { uWorld: world, uNight: sky.uniforms.uLamps, uSunDir: sky.uniforms.uSunDir, uHorizon: sky.uniforms.uHorizon, tNoise: sky.uniforms.tNoise }, cull ?? {});
+        if (cull) {
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', '#include <common>\nattribute vec2 tile;\nuniform sampler2D localCoverage;\nuniform vec4 localGrid;')
+                .replace('#include <project_vertex>', `{
+                  vec2 square = tile - localGrid.xy;
+                  if (all(greaterThanEqual(square, vec2(0.0))) && all(lessThan(square, localGrid.zw))
+                    && texture2D(localCoverage, (square + 0.5) / localGrid.zw).r > 0.5) transformed = vec3(0.0);
+                }
+                #include <project_vertex>`);
+        }
         shader.vertexShader = shader.vertexShader
             .replace('#include <common>', '#include <common>\nattribute vec4 wall;\nattribute float wallWho;\nvarying vec4 vWall;\nvarying float vSeed;\nvarying float vWallWho;\nvarying vec3 vFacadePos;\nvarying vec3 vFacadeFacing;')
             .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWall = wall;\nvWallWho = wallWho;\nvSeed = fract(dot(color.rgb, vec3(12.9898, 78.233, 37.719)) * 43.7);\nvFacadePos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvFacadeFacing = normal;');
@@ -213,7 +229,7 @@ export function createFacadeMaterial(sky, lamps, world) {
             .replace('#include <normal_fragment_maps>', 'normal = normalize(normal + vec3(fHash(id + 3.1 + vSeed) - 0.5, fHash(id + 9.7 + vSeed) - 0.5, 0.0) * 0.09 * shiny * (1.0 - blur) * above + mat3(viewMatrix) * (fT * relief.x + vec3(0.0, relief.y, 0.0)) * (1.0 - roof));')
             .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += glow * uNight + behind * pane * (1.0 - roof);');
     };
-    material.customProgramCacheKey = () => 'facade10';
+    material.customProgramCacheKey = () => cull ? 'facade10-far' : 'facade10';
     return material;
 }
 
@@ -231,10 +247,18 @@ function standing(b, heightAt) {
 }
 
 const tint = new THREE.Color(), wallTint = new THREE.Color();
-/** Pushes each outline up into a block: walls that know their length and height, for the shader, and a flat roof. */
-export function extrude(list, heightAt, { rims = true } = {}) {
-  const pos = [], nor = [], col = [], wall = [], who = [], idx = [];
-  for (const b of list) {
+/**
+ * Pushes outlines up into blocks one at a time, so that a big batch can be built a few hundred buildings a frame
+ * (`far.mjs`): walls that know their length and height, for the shader, and a flat roof. `geometry()` gives the result.
+ */
+export class BlockBuilder {
+  constructor(heightAt, { rims = true, tileOf } = {}) {
+    Object.assign(this, { heightAt, rims, tileOf, pos: [], nor: [], col: [], wall: [], who: [], idx: [], tiles: [] });
+  }
+
+  add(b) {
+    const { heightAt, rims, tileOf, pos, nor, col, wall, who, idx, tiles } = this;
+    const firstVertex = pos.length / 3;
     const r = b.ring, n = r.length / 2, s = standing(b, heightAt), foot = s.foot, top = s.top, from = s.from, tall = Math.max(2.5, top - from);
     let twice = 0;
     for (let i = 0; i < n; i++) { const j = (i + 1) % n; twice += r[i * 2] * r[j * 2 + 1] - r[j * 2] * r[i * 2 + 1]; }
@@ -273,16 +297,33 @@ export function extrude(list, heightAt, { rims = true } = {}) {
       const up = (r[c * 2 + 1] - r[a * 2 + 1]) * (r[d * 2] - r[a * 2]) - (r[c * 2] - r[a * 2]) * (r[d * 2 + 1] - r[a * 2 + 1]);
       if (up > 0) idx.push(v0 + a, v0 + c, v0 + d); else idx.push(v0 + a, v0 + d, v0 + c);
     }
+    // Every vertex of a building names the one square the building belongs to, so it folds away whole.
+    if (tileOf) {
+      const [tileCol, tileRow] = tileOf(b);
+      for (let v = firstVertex; v < pos.length / 3; v++) tiles.push(tileCol, tileRow);
+    }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(Int8Array.from(nor), 3, true));
-  g.setAttribute('color', new THREE.BufferAttribute(Uint8Array.from(col), 3, true));
-  g.setAttribute('wall', new THREE.Float32BufferAttribute(wall, 4));
-  g.setAttribute('wallWho', new THREE.BufferAttribute(Uint8Array.from(who), 1, true));
-  g.setIndex(idx);
-  g.computeBoundingSphere();
-  return g;
+
+  geometry() {
+    const { pos, nor, col, wall, who, idx, tiles, tileOf } = this;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(Int8Array.from(nor), 3, true));
+    g.setAttribute('color', new THREE.BufferAttribute(Uint8Array.from(col), 3, true));
+    g.setAttribute('wall', new THREE.Float32BufferAttribute(wall, 4));
+    g.setAttribute('wallWho', new THREE.BufferAttribute(Uint8Array.from(who), 1, true));
+    if (tileOf) g.setAttribute('tile', new THREE.Float32BufferAttribute(tiles, 2));
+    g.setIndex(idx);
+    g.computeBoundingSphere();
+    return g;
+  }
+}
+
+/** Pushes each outline up into a block: walls that know their length and height, for the shader, and a flat roof. */
+export function extrude(list, heightAt, options) {
+  const builder = new BlockBuilder(heightAt, options);
+  for (const b of list) builder.add(b);
+  return builder.geometry();
 }
 
 /**

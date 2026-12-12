@@ -31,7 +31,10 @@ export function buildMidground({ sea, material, n = 400 }) {
   geometry.computeBoundingSphere();
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'explore-midground';
+  // It takes shadows but casts none, which would cost a second pass of 300,000 triangles for shadows nobody sees.
   mesh.receiveShadow = true;
+  mesh.castShadow = false;
+  mesh.userData.ownShadows = true;
   mesh.matrixAutoUpdate = false;
   return mesh;
 }

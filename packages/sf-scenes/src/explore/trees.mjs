@@ -15,7 +15,12 @@ import { createFoliageMaterial } from './foliage.mjs';
 import { Kit } from './kit.mjs';
 import { hash2 } from './math.mjs';
 
-const STEP = 9, NEAR = 230, FAR = 2600, CELL = 80;
+/**
+ * Trees are planted every `STEP` metres in a wood; within `NEAR` metres they are drawn whole, out to `FAR` as balls of
+ * leaves, and they cast shadows within `SHADE`. Groves are `CELL` metres across, one draw call each. The city's canopy is
+ * denser than the game's woods, so whole trees stop sooner than in the game: they are most of what a frame draws.
+ */
+const STEP = 9, NEAR = 170, FAR = 2600, CELL = 160, SHADE = 110;
 const BARK = { color: 0x5a4636, rough: 0.95 }, PALE = { color: 0xa89a86, rough: 0.9 };
 const leaf = (color) => ({ color, rough: 0.92 });
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -219,8 +224,9 @@ export class Trees {
         mesh.setMatrixAt(i, m.compose(at.set(s[o], s[o + 1] + crown[0] * sz, s[o + 2]), q.setFromAxisAngle(up, s[o + 4]), size.set(crown[1] * sz, crown[1] * crown[2] * sz, crown[1] * sz)));
         mesh.setColorAt(i, c.setHex(crown[3]).multiplyScalar(0.8 + ((s[o + 4] * 7.3) % 1) * 0.36));
       }
+      // A ball of leaves is far off, where its shadow would be a few texels of the shadow map: it casts none.
       mesh.receiveShadow = true;
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.userData.ownShadows = true;
       mesh.matrixAutoUpdate = false; mesh.computeBoundingSphere(); this.group.add(mesh);
       return;
@@ -259,7 +265,7 @@ export class Trees {
       if (!near && g.near && d > NEAR + 70) this.thin(g);
       if (!g.near && far && !g.far && budget > 0) { budget--; this.grow(g, false); }
       if (g.far) g.far.visible = far && !g.near;
-      for (const m of g.near ?? []) m.castShadow = d < 150;
+      for (const m of g.near ?? []) m.castShadow = d < SHADE;
     }
     this.waiting = waiting;
   }

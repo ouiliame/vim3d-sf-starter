@@ -103,6 +103,7 @@ async function start() {
     { lamps, world: stage.world, night, key: 'ground' });
   const facade = createFacadeMaterial(stage.sky, lamps, stage.world);
   const coverage = createTileCoverage(sea);
+  const farFacade = createFacadeMaterial(stage.sky, lamps, stage.world, { cull: coverage.uniforms });
   player.adapter.scene.add(buildMidground({ sea, material: createGroundMaterial({ cover: cover.texture, world: stage.world, textures: groundTextures, horizon: coverage.uniforms }) }));
   const trees = new Trees({ sky: stage.sky, time: stage.time, solid: stage.noise.solid, cover, kindAt: woodsKind(), waterAt: sea.waterAt });
   const landmarks = new ExploreLandmarks(projection);
@@ -138,16 +139,24 @@ async function start() {
     }
     return squares;
   };
-  const far = new FarCity({ material: facade, projection, heightAt: sea.heightAt, bounds: cityDriveBounds, near: key => loadedTiles.has(key),
+  const far = new FarCity({ material: farFacade, projection, heightAt: sea.heightAt, bounds: cityDriveBounds,
     skip: skipBuilding, radius: Number(params.get('far') ?? 5600), onError: error => console.warn(error.message), read: dataSf.cell,
+    // A cell's canopy is painted and planted in small steps, which the far city runs a few milliseconds a frame.
     onCanopy(cell, features) {
-      cover.paintTile({ canopy: features });
-      const rings = features.flatMap(feature => sceneRings(feature.geometry));
-      for (const square of farSquares(cell)) {
+      const steps = [], rings = [];
+      for (let i = 0; i < features.length; i += 150) {
+        const part = features.slice(i, i + 150);
+        steps.push(() => {
+          cover.paintTile({ canopy: part });
+          for (const feature of part) rings.push(...sceneRings(feature.geometry));
+        });
+      }
+      for (const square of farSquares(cell)) steps.push(() => {
         const [minX, minZ, maxX, maxZ] = square.bounds;
         const mine = rings.filter(([outline]) => outline[0][0] >= minX && outline[0][0] < maxX && outline[0][1] >= minZ && outline[0][1] < maxZ);
         trees.addTile(`far:${square.key}`, square.bounds, sea.heightAt, mine, [], { step: 14, farOnly: true });
-      }
+      });
+      return steps;
     },
     onDrop: cell => { for (const square of farSquares(cell)) trees.removeTile(`far:${square.key}`); },
   });
@@ -218,6 +227,15 @@ async function start() {
 
   let clock = midnight + 18 * 3600e3, current, frames = 0, lastJump = 0, horizon, settling = null;
   /**
+   * Vim3D flies at three quarters of the distance to the point the view looks at, per second, which differs from place to
+   * place by a factor of twenty. Here the speed follows the height above the ground instead: a brisk walk's worth at the
+   * street, a few hundred metres a second high over the city, and four times that with Shift.
+   */
+  function pace(p) {
+    const above = Math.max(1.5, p.y - groundAt(p.x, p.z)), wanted = Math.min(500, Math.max(14, above * 1.4));
+    controls.flySpeed = wanted / (0.75 * Math.max(1, p.distanceTo(controls.getTarget())));
+  }
+  /**
    * Puts the eye and its target where a place says, by their heights above the ground. Until the tiles under them load
    * the ground is the sea world's coarser one; the view is set again once, from the tiles' own ground, unless it has been
    * moved in the meantime.
@@ -253,6 +271,10 @@ async function start() {
     mesh.material.onBeforeCompile(asked);
     const { localCoverage, localBounds, localGrid } = asked.uniforms;
     mesh.material = createGroundMaterial({ cover: cover.texture, world: stage.world, textures: groundTextures, horizon: { localCoverage, localBounds, localGrid }, outside: true });
+    // Ground this far off only takes shadows; drawing it into the shadow map as well would cost a second pass for nothing.
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mesh.userData.ownShadows = true;
   };
   const setHour = hour => {
     clock = midnight + hour * 3600e3;
@@ -330,6 +352,7 @@ async function start() {
     if (!camera) return;
     const p = camera.position;
     settle();
+    pace(p);
     city.update(p.x, p.z);
     city.updateLandmarks(p.x, p.z);
     // City drive's cars keep to the streets round the camera.
@@ -337,7 +360,8 @@ async function start() {
     lowerHorizon();
     // Behind the curtain trees are grown many groves a frame; in view, a few, so that flying stays smooth.
     trees.update(p, dt > 0 ? (hurry ? 80 : 6) : 400);
-    far.update(p.x, p.z, p.y);
+    // Behind the curtain the far city may take most of a frame to build; in view, four milliseconds, so flying stays smooth.
+    far.update(p.x, p.z, p.y, hurry ? 40 : 4);
     if (frames % 300 === 0) dataSf.forget(p.x, p.z, 9000);
     lamps.update(camera, stage.size.y);
     landmarks.update(dt);

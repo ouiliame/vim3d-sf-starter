@@ -20,6 +20,7 @@ import { file } from '../files.mjs';
 
 const { values } = parseArgs({ options: {
   only: { type: 'string' }, out: { type: 'string', default: 'dist/explore-shots' }, size: { type: 'string', default: '1600x900' },
+  dpr: { type: 'string', default: '1' },
   browser: { type: 'string', default: process.env.VIM3D_BROWSER ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' },
 } });
 const [width, height] = values.size.split('x').map(Number);
@@ -39,7 +40,7 @@ const profile = await mkdtemp(join(tmpdir(), 'sf-explore-shots-'));
 const chrome = spawn(values.browser, [
   '--headless=new', '--no-first-run', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars',
   `--window-size=${width},${height + 120}`, '--force-device-scale-factor=1', `--user-data-dir=${profile}`,
-  `${url}?shots=${values.only ?? 'all'}&size=${width}x${height}#panel=0&dpr=1`,
+  `${url}?shots=${values.only ?? 'all'}&size=${width}x${height}#panel=0&dpr=${values.dpr}`,
 ], { stdio: 'ignore' });
 chrome.once('error', error => { console.error(`Could not start Chrome (set --browser): ${error.message}`); viewer.kill(); });
 const code = await new Promise(resolve => viewer.once('exit', resolve));

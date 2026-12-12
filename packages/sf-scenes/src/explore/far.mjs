@@ -2,30 +2,39 @@
  * The far city: every building out to a few kilometres, past the tiles streamed round the
  * camera, so that a view from a hill or from the air reaches the horizon.
  *
- * The far city is read in cells of 960 m, one DataSF request each, nearest first. Each cell's
- * buildings are drawn as blocks by the game's extruder and facade (`buildings.mjs`), with the
- * windows that light up at night, and grouped by the 320 m squares of the streamed tiles: a
- * square whose tile has loaded hides its far blocks, because the tile draws them itself.
+ * The far city is read in cells of 960 m, nearest first. Each cell's buildings are drawn as
+ * blocks by the game's extruder and facade (`buildings.mjs`), with the windows that light up
+ * at night, in one mesh: one draw call to a cell. Every building is tagged with the 320 m
+ * square of the streamed tiles it belongs to, and the far facade folds it away once that
+ * square's tile has loaded, because the tile draws it itself.
  */
 import * as THREE from 'three';
-import { driveTileKey, driveTileSize } from '../city-drive-tiles.mjs';
-import { buildingData, extrude } from './buildings.mjs';
+import { driveTileSize } from '../city-drive-tiles.mjs';
+import { BlockBuilder, buildingData } from './buildings.mjs';
 
 const CELL = driveTileSize * 3;
 
 export class FarCity {
   /**
-   * `heightAt` is the ground in metres above the sea; `near(key)` says whether the streamed tile of a 320 m square has
-   * loaded; `skip(feature, id)` leaves a building out.
+   * `heightAt` is the ground in metres above the sea; `skip(feature, id)` leaves a building out; `material` is the far
+   * facade, which folds away the buildings of squares whose tiles have loaded.
    */
-  /** `onCanopy(cell, features)` hears each cell's tree canopy, and `onDrop(cell)` that a cell has gone. */
+  /**
+   * `onCanopy(cell, features)` hears each cell's tree canopy and gives back the work it makes of it, as small steps to run
+   * a few at a time; `onDrop(cell)` hears that a cell has gone.
+   */
   /** `read(id, col, row)` gives a DataSF dataset's features in one cell (`datasf-cells.mjs`). */
-  constructor({ material, projection, heightAt, bounds, near, skip, read, radius = 5600, maxConcurrent = 6, onChange, onError, onCanopy, onDrop, canopyRadius = 2800 }) {
-    Object.assign(this, { material, projection, heightAt, bounds, near, skip, read, radius, maxConcurrent, onChange, onError, onCanopy, onDrop, canopyRadius });
+  constructor({ material, projection, heightAt, bounds, skip, read, radius = 5600, maxConcurrent = 6, onChange, onError, onCanopy, onDrop, canopyRadius = 2800 }) {
+    Object.assign(this, { material, projection, heightAt, bounds, skip, read, radius, maxConcurrent, onChange, onError, onCanopy, onDrop, canopyRadius });
     this.group = new THREE.Group();
     this.group.name = 'explore-far-city';
     this.cells = new Map();
     this.active = 0;
+    /**
+     * Work on data that has arrived, done a few milliseconds a frame so that no frame stalls: each job takes a deadline,
+     * does what it can, and says whether it has finished.
+     */
+    this.queue = [];
     this.toScene = coordinate => projection.scene(projection.eastNorth(coordinate));
   }
 
@@ -49,8 +58,11 @@ export class FarCity {
     return { loaded, pending };
   }
 
-  /** Loads the cells round `x`, `z`; `height` is the camera's height above the sea, which sees further the higher it is. */
-  update(x, z, height = 0) {
+  /**
+   * Loads the cells round `x`, `z`; `height` is the camera's height above the sea, which sees further the higher it is.
+   * `budgetMs` is how long this frame may spend building what has arrived.
+   */
+  update(x, z, height = 0, budgetMs = 4) {
     const [west, south, east, north] = this.bounds, wanted = [], radius = Math.min(this.radius + height * 6, this.radius * 1.6);
     for (let col = Math.floor(Math.max(west, x - radius) / CELL); col <= Math.floor(Math.min(east, x + radius) / CELL); col++) {
       for (let row = Math.floor(Math.max(south, z - radius) / CELL); row <= Math.floor(Math.min(north, z + radius) / CELL); row++) {
@@ -70,8 +82,13 @@ export class FarCity {
       // Trees are drawn out to a few kilometres; a cell further off is not asked for its canopy.
       if (!this.cells.has(cell.key)) this.load(cell, cell.distance < this.canopyRadius);
     }
-    // A square whose streamed tile has arrived draws its own buildings.
-    for (const cell of this.cells.values()) for (const mesh of cell.meshes ?? []) mesh.visible = !this.near(mesh.userData.key);
+    // Nearest first, for as long as the frame allows.
+    this.queue.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+    const deadline = performance.now() + budgetMs;
+    while (this.queue.length && performance.now() < deadline) {
+      const job = this.queue[0];
+      if (this.cells.get(job.key) !== job.cell || job.step(deadline)) this.queue.shift();
+    }
   }
 
   async load({ key, bounds }, withCanopy) {
@@ -85,28 +102,37 @@ export class FarCity {
         this.onCanopy && withCanopy ? this.read('urban-tree-canopy', col, row).catch(() => []) : [],
       ]);
       if (controller.signal.aborted) return;
-      if (withCanopy) this.onCanopy?.({ key, bounds }, canopy);
-      // One mesh to each 320 m square, so a square can give way to its streamed tile.
-      const squares = new Map();
-      for (const building of buildingData(features, { bounds, toScene: this.toScene, skip: this.skip, minArea: 12 })) {
-        const square = driveTileKey(building.ring[0], building.ring[1]);
-        if (!squares.has(square)) squares.set(square, []);
-        squares.get(square).push(building);
-      }
+      const x = (bounds[0] + bounds[2]) / 2, z = (bounds[1] + bounds[3]) / 2;
+      const finish = () => { cell.state = 'ready'; this.onChange?.(); };
+      const builder = new BlockBuilder(this.heightAt, {
+        rims: false, tileOf: ({ ring }) => [Math.floor(ring[0] / driveTileSize), Math.floor(ring[1] / driveTileSize)],
+      });
+      let next = 0;
       cell.meshes = [];
-      for (const [square, list] of squares) {
-        const mesh = new THREE.Mesh(extrude(list, this.heightAt, { rims: false }), this.material);
-        mesh.name = `far-${square}`;
-        mesh.userData.key = square;
-        mesh.matrixAutoUpdate = false;
-        mesh.receiveShadow = true;
-        mesh.userData.ownShadows = true;
-        mesh.visible = !this.near(square);
-        this.group.add(mesh);
-        cell.meshes.push(mesh);
-      }
-      cell.state = 'ready';
-      this.onChange?.();
+      // The buildings, a few hundred a frame, then the canopy's steps, then the cell is ready.
+      this.queue.push({ key, cell, x, z, step: deadline => {
+        while (next < features.length && performance.now() < deadline) {
+          for (const building of buildingData([features[next++]], { bounds, toScene: this.toScene, skip: this.skip, minArea: 12 })) builder.add(building);
+        }
+        if (next < features.length) return false;
+        if (builder.pos.length) {
+          const mesh = new THREE.Mesh(builder.geometry(), this.material);
+          mesh.name = `far-${key}`;
+          mesh.matrixAutoUpdate = false;
+          mesh.receiveShadow = true;
+          mesh.userData.ownShadows = true;
+          this.group.add(mesh);
+          cell.meshes.push(mesh);
+        }
+        const steps = withCanopy && canopy.length ? this.onCanopy?.({ key, bounds }, canopy) ?? [] : [];
+        this.queue.push({ key, cell, x, z, step: until => {
+          while (steps.length && performance.now() < until) steps.shift()();
+          if (steps.length) return false;
+          finish();
+          return true;
+        } });
+        return true;
+      } });
     } catch (error) {
       if (!controller.signal.aborted) {
         cell.state = 'failed';
