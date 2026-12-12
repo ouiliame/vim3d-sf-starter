@@ -10,7 +10,7 @@
  */
 import * as THREE from 'three';
 import { driveTileSize } from '../city-drive-tiles.mjs';
-import { BlockBuilder, buildingData } from './buildings.mjs';
+import { geometryFromArrays } from './buildings.mjs';
 
 const CELL = driveTileSize * 3;
 
@@ -23,9 +23,12 @@ export class FarCity {
    * `onCanopy(cell, features)` hears each cell's tree canopy and gives back the work it makes of it, as small steps to run
    * a few at a time; `onDrop(cell)` hears that a cell has gone.
    */
-  /** `read(id, col, row)` gives a DataSF dataset's features in one cell (`datasf-cells.mjs`). */
-  constructor({ material, projection, heightAt, bounds, skip, read, radius = 5600, maxConcurrent = 6, onChange, onError, onCanopy, onDrop, canopyRadius = 2800 }) {
-    Object.assign(this, { material, projection, heightAt, bounds, skip, read, radius, maxConcurrent, onChange, onError, onCanopy, onDrop, canopyRadius });
+  /**
+   * `blocks(col, row, bounds)` gives a cell's buildings as typed arrays from the city worker (`city-worker.mjs`), and
+   * `read(id, col, row)` a DataSF dataset's features in one cell (`datasf-cells.mjs`).
+   */
+  constructor({ material, projection, bounds, blocks, read, radius = 5600, maxConcurrent = 6, onChange, onError, onCanopy, onDrop, canopyRadius = 2800 }) {
+    Object.assign(this, { material, projection, bounds, blocks, read, radius, maxConcurrent, onChange, onError, onCanopy, onDrop, canopyRadius });
     this.group = new THREE.Group();
     this.group.name = 'explore-far-city';
     this.cells = new Map();
@@ -35,7 +38,6 @@ export class FarCity {
      * does what it can, and says whether it has finished.
      */
     this.queue = [];
-    this.toScene = coordinate => projection.scene(projection.eastNorth(coordinate));
   }
 
   /** True once every cell within `radius` of a point has loaded or failed. */
@@ -97,26 +99,18 @@ export class FarCity {
     this.active++;
     try {
       const [col, row] = key.split('/').map(Number);
-      const [features, canopy] = await Promise.all([
-        this.read('building-footprints', col, row),
+      const [arrays, canopy] = await Promise.all([
+        this.blocks(col, row, bounds),
         this.onCanopy && withCanopy ? this.read('urban-tree-canopy', col, row).catch(() => []) : [],
       ]);
       if (controller.signal.aborted) return;
       const x = (bounds[0] + bounds[2]) / 2, z = (bounds[1] + bounds[3]) / 2;
       const finish = () => { cell.state = 'ready'; this.onChange?.(); };
-      const builder = new BlockBuilder(this.heightAt, {
-        rims: false, tileOf: ({ ring }) => [Math.floor(ring[0] / driveTileSize), Math.floor(ring[1] / driveTileSize)],
-      });
-      let next = 0;
       cell.meshes = [];
-      // The buildings, a few hundred a frame, then the canopy's steps, then the cell is ready.
-      this.queue.push({ key, cell, x, z, step: deadline => {
-        while (next < features.length && performance.now() < deadline) {
-          for (const building of buildingData([features[next++]], { bounds, toScene: this.toScene, skip: this.skip, minArea: 12 })) builder.add(building);
-        }
-        if (next < features.length) return false;
-        if (builder.pos.length) {
-          const mesh = new THREE.Mesh(builder.geometry(), this.material);
+      // The buildings, which the worker has built, then the canopy's steps, then the cell is ready.
+      this.queue.push({ key, cell, x, z, step: () => {
+        if (arrays) {
+          const mesh = new THREE.Mesh(geometryFromArrays(arrays), this.material);
           mesh.name = `far-${key}`;
           mesh.matrixAutoUpdate = false;
           mesh.receiveShadow = true;

@@ -46,10 +46,12 @@ try {
   viewer.kill();
 }
 
-await build({
-  entryPoints: [fileURLToPath(file('src/explore/explore.mjs'))], bundle: true, format: 'esm', minify: true,
-  outfile: join(out, 'explore.js'), legalComments: 'none',
-});
+for (const [entry, name] of [['explore.mjs', 'explore.js'], ['city-worker.mjs', 'explore-worker.js']]) {
+  await build({
+    entryPoints: [fileURLToPath(file(`src/explore/${entry}`))], bundle: true, format: 'esm', minify: true,
+    outfile: join(out, name), legalComments: 'none',
+  });
+}
 await copyFile(fileURLToPath(file('src/explore/explore.html')), join(out, 'index.html'));
 for (const { baseColorTexture } of Object.values(catalog)) {
   const target = join(out, 'materials', baseColorTexture);

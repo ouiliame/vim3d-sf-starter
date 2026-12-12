@@ -109,3 +109,16 @@ test('a plain lot becomes a row house facing its street, and an odd one stays a 
   assert.equal(asHouse([0, 0, 60, 0, 60, 60, 0, 60], 9, street), null, 'nor is a block sixty metres square');
   assert.equal(asHouse(lot, 9, () => null), null, 'nor a lot with no street near');
 });
+
+test('blocks built in the worker come back as the same geometry', async () => {
+  const { BlockBuilder, geometryFromArrays } = await import('../src/explore/buildings.mjs');
+  const square = { ring: [0, 0, 10, 0, 10, 12, 0, 12], h: 9, r: 200, g: 190, b: 180 };
+  const direct = new BlockBuilder(() => 5, { tileOf: () => [3, 4] });
+  direct.add(square);
+  const arrays = direct.arrays();
+  assert.ok(Object.values(arrays).every(array => ArrayBuffer.isView(array)), 'every part is a typed array, so it changes hands without a copy');
+  const geometry = geometryFromArrays(arrays);
+  assert.equal(geometry.attributes.position.count, arrays.position.length / 3);
+  assert.deepEqual([...geometry.attributes.tile.array.slice(0, 2)], [3, 4], 'each vertex names its building\'s square');
+  assert.equal(geometry.index.count, arrays.index.length);
+});

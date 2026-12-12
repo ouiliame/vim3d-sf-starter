@@ -50,9 +50,14 @@ if (values.explore) {
   const explore = await context({
     entryPoints: [fileURLToPath(file('src/explore/explore.mjs'))], bundle: true, format: 'esm', write: false,
   });
+  const worker = await context({
+    entryPoints: [fileURLToPath(file('src/explore/city-worker.mjs'))], bundle: true, format: 'esm', write: false,
+  });
   await explore.rebuild();
+  await worker.rebuild();
   gameAssets.set('/', ['text/html; charset=utf-8', () => readFile(file('src/explore/explore.html'))]);
   gameAssets.set('/explore.js', ['text/javascript; charset=utf-8', async () => (await explore.rebuild()).outputFiles[0].contents]);
+  gameAssets.set('/explore-worker.js', ['text/javascript; charset=utf-8', async () => (await worker.rebuild()).outputFiles[0].contents]);
 }
 if (values.game) {
   const { driveSetup } = await import('./game-rig.mjs');

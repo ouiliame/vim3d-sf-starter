@@ -196,7 +196,7 @@ export function buildDriveTile({ key, bounds }, { terrain, buildings, streets, w
 
 export function createCityDriveWorld(scene, { radius, flat, traffic = 24, streetlights = true, seed = 2026, onChange, onError,
   shapeTerrain, groundMaterial, extraFeatures, onTileAdded, onTileRemoved, skipFootprint, decorateMaterials, maxConcurrent = 3,
-  readFeatures, materialsBase }) {
+  readFeatures, materialsBase, beforeBuild }) {
   let disposed = false;
   let changedRoads = true;
   const drive = createCityDriveMaterials({ onChange: () => { if (!disposed) onChange?.(); }, ...(materialsBase && { base: materialsBase }) });
@@ -218,7 +218,14 @@ export function createCityDriveWorld(scene, { radius, flat, traffic = 24, street
       const data = await readDriveTile(cell, AbortSignal.any([signal, AbortSignal.timeout(readFeatures ? 70_000 : 20_000)]), flat,
         { shapeTerrain, extraFeatures, ...(readFeatures && { readFeatures }) });
       signal.throwIfAborted();
+      // A host may hand out builds a few a frame, so that tiles arriving together do not stall one.
+      if (beforeBuild) {
+        await beforeBuild();
+        signal.throwIfAborted();
+      }
+      const started = performance.now();
       const result = buildDriveTile(cell, data, materials, { skipFootprint });
+      result.buildMs = performance.now() - started;
       onTileAdded?.(result, data, cell);
       if (lamps) lamps.add(result.tile, driveLampPlacements({
         ...result, buildings: result.minimap.buildings,

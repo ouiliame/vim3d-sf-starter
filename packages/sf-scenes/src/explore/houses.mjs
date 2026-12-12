@@ -110,6 +110,11 @@ export class Houses {
     return { homes, others };
   }
 
+  /** Takes a tile's row houses as the city worker sorted them out (`city-worker.mjs`). */
+  adopt(key, bounds, homes, heightAt) {
+    this.tiles.set(key, { bounds, homes, heightAt, meshes: null, blocks: null });
+  }
+
   /** The kind of house for a home: a postcard row is all gables, the avenues are stucco, and elsewhere height decides. */
   kind({ house: { x, z }, h }) {
     const [l, t, r, b] = this.ladies, rnd = hash2(Math.round(x * 2), Math.round(z * 2));

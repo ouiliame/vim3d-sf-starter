@@ -304,19 +304,38 @@ export class BlockBuilder {
     }
   }
 
-  geometry() {
+  /** The blocks as typed arrays, which a worker can hand over without copying (see `geometryFromArrays`). */
+  arrays() {
     const { pos, nor, col, wall, who, idx, tiles, tileOf } = this;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(Int8Array.from(nor), 3, true));
-    g.setAttribute('color', new THREE.BufferAttribute(Uint8Array.from(col), 3, true));
-    g.setAttribute('wall', new THREE.Float32BufferAttribute(wall, 4));
-    g.setAttribute('wallWho', new THREE.BufferAttribute(Uint8Array.from(who), 1, true));
-    if (tileOf) g.setAttribute('tile', new THREE.Float32BufferAttribute(tiles, 2));
-    g.setIndex(idx);
-    g.computeBoundingSphere();
-    return g;
+    return {
+      position: Float32Array.from(pos), normal: Int8Array.from(nor), color: Uint8Array.from(col), wall: Float32Array.from(wall),
+      wallWho: Uint8Array.from(who), index: pos.length / 3 > 65535 ? Uint32Array.from(idx) : Uint16Array.from(idx),
+      ...(tileOf && { tile: Float32Array.from(tiles) }),
+    };
   }
+
+  geometry() {
+    return geometryFromArrays(this.arrays());
+  }
+}
+
+/** The buffers of a typed-array building batch, as `BlockBuilder.arrays()` gives them. */
+export function transferables(arrays) {
+  return Object.values(arrays).map(array => array.buffer);
+}
+
+/** A geometry from `BlockBuilder.arrays()`, made where it is drawn. */
+export function geometryFromArrays({ position, normal, color, wall, wallWho, index, tile }) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(normal, 3, true));
+  g.setAttribute('color', new THREE.BufferAttribute(color, 3, true));
+  g.setAttribute('wall', new THREE.BufferAttribute(wall, 4));
+  g.setAttribute('wallWho', new THREE.BufferAttribute(wallWho, 1, true));
+  if (tile) g.setAttribute('tile', new THREE.BufferAttribute(tile, 2));
+  g.setIndex(new THREE.BufferAttribute(index, 1));
+  g.computeBoundingSphere();
+  return g;
 }
 
 /** Pushes each outline up into a block: walls that know their length and height, for the shader, and a flat roof. */

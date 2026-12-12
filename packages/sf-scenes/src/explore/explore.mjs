@@ -13,14 +13,12 @@ import { ElevationSources, readTerrarium } from '@vim3d/tiles';
 import { TileBuilders } from '@vim3d/tiles/esm/builders.js';
 import { Group, Mesh } from 'three';
 import { cityDriveBounds, cityDriveOrigin } from '../city-drive-config.mjs';
-import { isStreamedLandmarkFootprint } from '../city-drive-landmarks.mjs';
 import { createCityDriveWorld } from '../city-drive-world.mjs';
-import { driveLampPlacements } from '../drive-streetlights.mjs';
 import { driveTileKey, driveTilesAt } from '../city-drive-tiles.mjs';
 import { terrariumUrl } from '../dem.mjs';
 import { localProjection } from '../geometry.mjs';
 import { solarHour } from '../golden-hour/karl.mjs';
-import { buildingData, createFacadeMaterial, extrude } from './buildings.mjs';
+import { createFacadeMaterial, geometryFromArrays } from './buildings.mjs';
 import { CoverMap } from './cover.mjs';
 import { createDataSfCells } from './datasf-cells.mjs';
 import { FarCity } from './far.mjs';
@@ -92,6 +90,23 @@ async function start() {
   status.textContent = curtainNote.textContent = 'Working out the sea, the swell and the fog';
   const sea = await buildSeaWorld({ origin: cityDriveOrigin, noise: stage.noise });
   stage.setWorld({ level: sea.level, side: sea.n, centre: sea.centre, size: sea.side, surf: sea.surf, karl: sea.karl });
+  // The city worker reads and builds the buildings off the main thread (`city-worker.mjs`).
+  const worker = new Worker(new URL('explore-worker.js', document.baseURI), { type: 'module' });
+  const answers = new Map();
+  let asked = 0;
+  worker.onmessage = ({ data }) => {
+    const waiting = answers.get(data.id);
+    answers.delete(data.id);
+    if (data.error) waiting?.reject(new Error(data.error)); else waiting?.resolve(data);
+  };
+  worker.onerror = event => notice(`City worker: ${event.message}`);
+  const ask = (type, message = {}, transfer = []) => new Promise((resolve, reject) => {
+    const id = ++asked;
+    answers.set(id, { resolve, reject });
+    worker.postMessage({ id, type, ...message }, transfer);
+  });
+  const seaHeights = Float32Array.from(sea.heights);
+  await ask('init', { origin: cityDriveOrigin, sea: { centre: sea.centre, side: sea.side, n: sea.n, heights: seaHeights } }, [seaHeights.buffer]);
   status.textContent = curtainNote.textContent = 'Reading the parks';
   const cover = new CoverMap({ origin: cityDriveOrigin, sea });
   await cover.loadParks({ signal: AbortSignal.timeout(30_000) }).catch(error => notice(`Parks unavailable: ${error.message}`));
@@ -112,11 +127,43 @@ async function start() {
   player.adapter.scene.add(bayBridge.mesh);
   lamps.addFixed(bayBridge.lights);
   player.adapter.scene.add(...buildAlcatraz({ projection, land: sea.heightAt, facade, material: landmarks.material }));
-  // The buildings are drawn here, as the game draws them; the streamed city draws only its own landmarks' models.
-  const skipBuilding = (feature, id) => landmarks.skip(feature, id) || isStreamedLandmarkFootprint(
-    (feature.geometry?.type === 'MultiPolygon' ? feature.geometry.coordinates[0] : feature.geometry?.coordinates) ?? []);
+  /** Puts up a tile's buildings, row houses, lamps and landmarks as the city worker built them. */
+  function adoptBuildings(result, cell, { blocks, homeBlocks, homes, footprints, lamps: placements, landmarkFeatures }, tileHeight) {
+    if (blocks) {
+      const mesh = new Mesh(geometryFromArrays(blocks), facade);
+      mesh.name = 'explore-buildings';
+      result.tile.add(mesh);
+    }
+    const homeMesh = homeBlocks ? new Mesh(geometryFromArrays(homeBlocks), facade) : null;
+    if (homeMesh) {
+      homeMesh.name = 'explore-house-blocks';
+      result.tile.add(homeMesh);
+    }
+    houses.adopt(result.key, cell.bounds, homes, tileHeight);
+    houses.place(result.key, result.tile, homeMesh);
+    lamps.addTile(result.key, cell.bounds, placements.map(lamp => ({ ...lamp, y: lamp.y + datum })));
+    cover.paintTile({ buildings: footprints.map(flat => [Array.from({ length: flat.length / 2 }, (_, i) => [flat[i * 2], flat[i * 2 + 1]])]) });
+    const built = landmarks.build({ bounds: cell.bounds, buildings: landmarkFeatures, idOf: feature => String(feature.properties?.sf16_bldgid), heightAt: tileHeight });
+    if (built) result.tile.add(built);
+  }
   const loadedTiles = new Set();
+  /** How long each part of the work on an arriving tile takes, in milliseconds, for `explore.timings`. */
+  const timings = {};
+  const timed = (label, work) => {
+    const started = performance.now(), value = work(), measured = label === 'city drive tile' ? value : performance.now() - started;
+    const entry = timings[label] ??= { count: 0, total: 0, max: 0 };
+    entry.count++; entry.total += measured; entry.max = Math.max(entry.max, measured);
+    return value;
+  };
   const dataSf = createDataSfCells(projection);
+  // The buildings are read and built by the city worker; the streamed tiles ask DataSF only for the rest here.
+  const readFeatures = (id, bbox) => id === 'building-footprints' ? Promise.resolve([]) : dataSf.read(id, bbox);
+  /** Each loaded tile's result, to tell an answer for a tile that has gone from one for the tile now standing there. */
+  const tileResults = new Map();
+  /** Tiles whose buildings the worker is still building. */
+  const building = new Set();
+  /** Releases held tile builds: a few a frame behind the curtain, one in view (`beforeBuild`). */
+  const buildSlots = [];
   /** Each loaded tile's own ground, which is finer than the sea world's. */
   const tileGround = new Map();
   /** The ground or the water under a point, whichever is higher, in metres above the sea. */
@@ -139,8 +186,9 @@ async function start() {
     }
     return squares;
   };
-  const far = new FarCity({ material: farFacade, projection, heightAt: sea.heightAt, bounds: cityDriveBounds,
-    skip: skipBuilding, radius: Number(params.get('far') ?? 5600), onError: error => console.warn(error.message), read: dataSf.cell,
+  const far = new FarCity({ material: farFacade, projection, bounds: cityDriveBounds,
+    radius: Number(params.get('far') ?? 5600), onError: error => console.warn(error.message), read: dataSf.cell,
+    blocks: (col, row, bounds) => ask('far', { col, row, bounds }).then(answer => answer.arrays),
     // A cell's canopy is painted and planted in small steps, which the far city runs a few milliseconds a frame.
     onCanopy(cell, features) {
       const steps = [], rings = [];
@@ -171,49 +219,47 @@ async function start() {
   const sceneRings = geometry => (geometry?.type === 'Polygon' ? [geometry.coordinates] : geometry?.type === 'MultiPolygon' ? geometry.coordinates : [])
     .map(rings => rings.map(ring => ring.map(coordinate => projection.scene(projection.eastNorth(coordinate)))));
   const city = createCityDriveWorld(root, {
-    radius, flat: false, traffic: Number(params.get('traffic') ?? 20), streetlights: false, maxConcurrent: 6, readFeatures: dataSf.read,
+    radius, flat: false, traffic: Number(params.get('traffic') ?? 20), streetlights: false, maxConcurrent: 6, readFeatures,
+    beforeBuild: () => new Promise(resolve => buildSlots.push(resolve)),
     materialsBase: 'materials/',
     shapeTerrain: grid => sea.shape(grid, datum), onError: error => notice(String(error)),
     groundMaterial: ground,
     extraFeatures: [{ id: 'urban-tree-canopy', maxFeatures: 5000 }, { id: 'street-trees', maxFeatures: 5000 }],
     onTileAdded(result, data, cell) {
-      const canopy = data.extra['urban-tree-canopy'].flatMap(feature => sceneRings(feature.geometry));
-      cover.paintTile({ canopy: data.extra['urban-tree-canopy'], streets: data.streets, buildings: result.minimap.buildings });
-      const street = data.extra['street-trees'].flatMap(({ geometry, properties }) => {
+      timed('city drive tile', () => result.buildMs);
+      const key = result.key, tileHeight = (x, z) => (result.terrainLoaded ? result.heightAt(x, z) : undefined);
+      const canopy = timed('canopy rings', () => data.extra['urban-tree-canopy'].flatMap(feature => sceneRings(feature.geometry)));
+      timed('cover paint', () => cover.paintTile({ canopy: data.extra['urban-tree-canopy'], streets: data.streets }));
+      const street = timed('street trees', () => data.extra['street-trees'].flatMap(({ geometry, properties }) => {
         if (geometry?.type !== 'Point') return [];
         const [x, z] = projection.scene(projection.eastNorth(geometry.coordinates));
         return [{ x, z, species: properties?.species, size: treeSize(properties?.dbhrange) }];
-      });
-      const built = landmarks.build({ bounds: cell.bounds, buildings: data.buildings, idOf: feature => String(feature.properties?.sf16_bldgid),
-        heightAt: (x, z) => (result.terrainLoaded ? result.heightAt(x, z) : undefined) });
-      if (built) result.tile.add(built);
-      const tileHeight = (x, z) => (result.terrainLoaded ? result.heightAt(x, z) : undefined);
-      const blocks = buildingData(data.buildings, { bounds: cell.bounds, skip: skipBuilding,
-        toScene: coordinate => projection.scene(projection.eastNorth(coordinate)) });
-      // Row houses are dressed as the game's houses near the camera, and stand as blocks further off.
-      const { homes, others } = houses.sort(result.key, cell.bounds, blocks, result.roads.map(({ points }) => points), tileHeight);
-      if (others.length) {
-        const mesh = new Mesh(extrude(others, tileHeight), facade);
-        mesh.name = 'explore-buildings';
-        result.tile.add(mesh);
-      }
-      const homeBlocks = homes.length ? new Mesh(extrude(homes, tileHeight), facade) : null;
-      if (homeBlocks) {
-        homeBlocks.name = 'explore-house-blocks';
-        result.tile.add(homeBlocks);
-      }
-      houses.place(result.key, result.tile, homeBlocks);
-      lamps.addTile(result.key, cell.bounds, driveLampPlacements({ ...result, buildings: result.minimap.buildings }, 2026)
-        .map(lamp => ({ ...lamp, y: lamp.y + datum })));
-      loadedTiles.add(result.key);
-      coverage.set(result.key, true);
-      if (result.terrainLoaded) tileGround.set(result.key, (x, z) => result.heightAt(x, z));
-      trees.addTile(result.key, cell.bounds, (x, z) => {
-        const y = result.terrainLoaded ? result.heightAt(x, z) : undefined;
+      }));
+      tileResults.set(key, result);
+      loadedTiles.add(key);
+      coverage.set(key, true);
+      if (result.terrainLoaded) tileGround.set(key, (x, z) => result.heightAt(x, z));
+      timed('trees', () => trees.addTile(key, cell.bounds, (x, z) => {
+        const y = tileHeight(x, z);
         return y == null ? null : y + datum;
-      }, canopy, street);
+      }, canopy, street));
+      // The buildings, row houses, lamps and landmarks come from the city worker, built from the same terrain and roads.
+      const grid = data.terrain?.grid;
+      building.add(key);
+      ask('near', {
+        key, bounds: cell.bounds, roads: result.roads.map(({ points, id }) => ({ points, id })),
+        grid: grid && { columns: grid.columns, rows: grid.rows, extent: grid.extent, heights: Float32Array.from(grid.heights) },
+      }).then(answer => {
+        building.delete(key);
+        if (tileResults.get(key) === result) timed('worker answer', () => adoptBuildings(result, cell, answer, tileHeight));
+      }, error => {
+        building.delete(key);
+        notice(`Buildings for tile ${key}: ${error.message}`);
+      });
     },
     onTileRemoved: result => {
+      tileResults.delete(result.key);
+      building.delete(result.key);
       houses.remove(result.key);
       trees.removeTile(result.key);
       lamps.removeTile(result.key);
@@ -315,7 +361,7 @@ async function start() {
    */
   const nearReady = () => {
     const p = player.getRenderCamera()?.position;
-    return Boolean(p) && driveTilesAt(p.x, p.z, 450, cityDriveBounds).every(({ key }) => loadedTiles.has(key))
+    return Boolean(p) && driveTilesAt(p.x, p.z, 450, cityDriveBounds).every(({ key }) => loadedTiles.has(key) && !building.has(key))
       && !trees.growing && !houses.waiting(p) && far.loadedWithin(p.x, p.z, 1600);
   };
   /**
@@ -348,6 +394,8 @@ async function start() {
   addEventListener('resize', () => stage.resize());
 
   function tick(dt) {
+    // City drive's held tile builds: several a frame behind the curtain, one in view.
+    for (let i = 0; i < (hurry ? 4 : 1) && buildSlots.length; i++) buildSlots.shift()();
     const camera = player.getRenderCamera();
     if (!camera) return;
     const p = camera.position;
@@ -409,7 +457,7 @@ async function start() {
     await fetch('/shot/done', { method: 'POST' });
   }
   window.explore = {
-    stage, player, controls, city, sea, cover, trees, far, lamps, houses, scenes: exploreScenes, jump, toScene,
+    stage, player, controls, city, sea, cover, trees, far, lamps, houses, timings, scenes: exploreScenes, jump, toScene,
     /** Looks from `from` at `to`, each latitude, longitude and metres above the ground, at `hour` if given. */
     look(from, to, hour) {
       stand(from, to);
